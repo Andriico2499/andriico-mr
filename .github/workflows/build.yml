@@ -1,0 +1,166 @@
+name: APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Project
+        run: |
+          mkdir -p app/src/main/java/com/andriico/mr
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'com.andriico.mr'
+            compileSdk 34
+            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 1; versionName '0.1' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.CAMERA"/>
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="Andriico MR" android:hardwareAccelerated="true">
+              <activity android:name=".Main" android:exported="true" android:screenOrientation="landscape"
+                  android:configChanges="orientation|screenSize|keyboardHidden"
+                  android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/andriico/mr/Main.java <<'EOF'
+          package com.andriico.mr;
+          import android.app.Activity;
+          import android.content.Context;
+          import android.graphics.*;
+          import android.hardware.camera2.*;
+          import android.os.*;
+          import android.view.*;
+          import android.webkit.*;
+          import android.widget.FrameLayout;
+          import java.util.Arrays;
+
+          public class Main extends Activity {
+            TextureView[] eyes = new TextureView[2];
+            CameraDevice camera;
+
+            /** Draws its single child twice: once for each eye. */
+            static class Stereo extends FrameLayout {
+              Stereo(Context c) { super(c); setWillNotDraw(false); }
+              @Override protected void dispatchDraw(Canvas canvas) {
+                super.dispatchDraw(canvas);
+                canvas.save();
+                canvas.translate(getWidth() / 2f, 0);
+                super.dispatchDraw(canvas);
+                canvas.restore();
+                postInvalidateOnAnimation();
+              }
+            }
+
+            @Override public void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              getWindow().getDecorView().setSystemUiVisibility(5894);
+              int w = getResources().getDisplayMetrics().widthPixels, h = getResources().getDisplayMetrics().heightPixels;
+              android.graphics.Point p = new android.graphics.Point();
+              getWindowManager().getDefaultDisplay().getRealSize(p);
+              w = p.x; h = p.y;
+              FrameLayout root = new FrameLayout(this);
+              for (int i = 0; i < 2; i++) {
+                eyes[i] = new TextureView(this);
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w / 2, h);
+                lp.leftMargin = i * w / 2;
+                root.addView(eyes[i], lp);
+                eyes[i].setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+                  public void onSurfaceTextureAvailable(SurfaceTexture s, int a, int c) { open(); }
+                  public void onSurfaceTextureSizeChanged(SurfaceTexture s, int a, int c) {}
+                  public boolean onSurfaceTextureDestroyed(SurfaceTexture s) { return true; }
+                  public void onSurfaceTextureUpdated(SurfaceTexture s) {}
+                });
+              }
+              Stereo stereo = new Stereo(this);
+              WebView web = new WebView(this);
+              web.getSettings().setJavaScriptEnabled(true);
+              web.getSettings().setDomStorageEnabled(true);
+              web.setWebViewClient(new WebViewClient());
+              web.setWebChromeClient(new WebChromeClient());
+              web.loadUrl("https://m.youtube.com");
+              FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w * 2 / 5, h * 2 / 3);
+              lp.leftMargin = w / 20; lp.topMargin = h / 6;
+              stereo.addView(web, lp);
+              root.addView(stereo, new FrameLayout.LayoutParams(w, h));
+              setContentView(root);
+              if (checkSelfPermission("android.permission.CAMERA") != 0)
+                requestPermissions(new String[]{"android.permission.CAMERA"}, 1);
+            }
+
+            @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) { open(); }
+            @Override protected void onResume() { super.onResume(); open(); }
+            @Override protected void onPause() { if (camera != null) camera.close(); camera = null; opening = false; super.onPause(); }
+
+            boolean opening;
+            void open() {
+              if (opening || camera != null || !eyes[0].isAvailable() || !eyes[1].isAvailable()
+                  || checkSelfPermission("android.permission.CAMERA") != 0) return;
+              opening = true;
+              try {
+                CameraManager m = (CameraManager) getSystemService(CAMERA_SERVICE);
+                String id = null;
+                for (String c : m.getCameraIdList())
+                  if (id == null && m.getCameraCharacteristics(c).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK) id = c;
+                m.openCamera(id, new CameraDevice.StateCallback() {
+                  public void onOpened(CameraDevice d) { camera = d; opening = false; preview(); }
+                  public void onDisconnected(CameraDevice d) { d.close(); camera = null; opening = false; }
+                  public void onError(CameraDevice d, int e) { d.close(); camera = null; opening = false; }
+                }, new Handler(Looper.getMainLooper()));
+              } catch (Exception e) { opening = false; }
+            }
+
+            void preview() {
+              try {
+                final CaptureRequest.Builder req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                Surface[] s = new Surface[2];
+                for (int i = 0; i < 2; i++) {
+                  eyes[i].getSurfaceTexture().setDefaultBufferSize(1280, 720);
+                  transform(eyes[i]);
+                  s[i] = new Surface(eyes[i].getSurfaceTexture());
+                  req.addTarget(s[i]);
+                }
+                camera.createCaptureSession(Arrays.asList(s), new CameraCaptureSession.StateCallback() {
+                  public void onConfigured(CameraCaptureSession c) {
+                    try { c.setRepeatingRequest(req.build(), null, null); } catch (Exception e) {}
+                  }
+                  public void onConfigureFailed(CameraCaptureSession c) {}
+                }, new Handler(Looper.getMainLooper()));
+              } catch (Exception e) {}
+            }
+
+            void transform(TextureView v) {
+              int rot = getWindowManager().getDefaultDisplay().getRotation();
+              float w = v.getWidth(), h = v.getHeight(), cx = w / 2, cy = h / 2;
+              RectF view = new RectF(0, 0, w, h), buf = new RectF(0, 0, 720, 1280);
+              buf.offset(cx - buf.centerX(), cy - buf.centerY());
+              Matrix m = new Matrix();
+              m.setRectToRect(view, buf, Matrix.ScaleToFit.FILL);
+              float k = Math.max(h / 720f, w / 1280f);
+              m.postScale(k, k, cx, cy);
+              m.postRotate(90 * (rot - 2), cx, cy);
+              v.setTransform(m);
+            }
+          }
+          EOF
+      - run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: andriico-apk, path: app/build/outputs/apk/debug/app-debug.apk }
