@@ -4,6 +4,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
@@ -21,13 +22,16 @@ jobs:
           android {
             namespace 'com.andriico.mr'
             compileSdk 34
-            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 1; versionName '0.1' }
+            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 2; versionName '0.2' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.CAMERA"/>
             <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+            <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+            <uses-permission android:name="android.permission.VIBRATE"/>
             <application android:label="Andriico MR" android:hardwareAccelerated="true">
               <activity android:name=".Main" android:exported="true" android:screenOrientation="landscape"
                   android:configChanges="orientation|screenSize|keyboardHidden"
@@ -45,122 +49,101 @@ jobs:
           import android.app.Activity;
           import android.content.Context;
           import android.graphics.*;
-          import android.hardware.camera2.*;
           import android.os.*;
           import android.view.*;
           import android.webkit.*;
-          import android.widget.FrameLayout;
-          import java.util.Arrays;
-
+          import android.widget.*;
+          
           public class Main extends Activity {
-            TextureView[] eyes = new TextureView[2];
-            CameraDevice camera;
-
-            /** Draws its single child twice: once for each eye. */
-            static class Stereo extends FrameLayout {
+            WebView app, site; Stereo stereo; int half, high;
+            float px = -1, py; boolean down; long downAt;
+          
+            class Stereo extends FrameLayout {
+              Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
               Stereo(Context c) { super(c); setWillNotDraw(false); }
-              @Override protected void dispatchDraw(Canvas canvas) {
-                super.dispatchDraw(canvas);
-                canvas.save();
-                canvas.translate(getWidth() / 2f, 0);
-                super.dispatchDraw(canvas);
-                canvas.restore();
-                postInvalidateOnAnimation();
+              void eye(Canvas c) { super.dispatchDraw(c); if (px >= 0) { dot.setColor(down ? Color.GRAY : Color.WHITE); c.drawCircle(px, py, 14, dot); } }
+              @Override protected void dispatchDraw(Canvas c) {
+                eye(c); c.save(); c.translate(half, 0); eye(c); c.restore(); postInvalidateOnAnimation();
               }
             }
-
+          
             @Override public void onCreate(Bundle b) {
               super.onCreate(b);
               getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
               getWindow().getDecorView().setSystemUiVisibility(5894);
-              int w = getResources().getDisplayMetrics().widthPixels, h = getResources().getDisplayMetrics().heightPixels;
-              android.graphics.Point p = new android.graphics.Point();
-              getWindowManager().getDefaultDisplay().getRealSize(p);
-              w = p.x; h = p.y;
-              FrameLayout root = new FrameLayout(this);
-              for (int i = 0; i < 2; i++) {
-                eyes[i] = new TextureView(this);
-                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w / 2, h);
-                lp.leftMargin = i * w / 2;
-                root.addView(eyes[i], lp);
-                eyes[i].setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
-                  public void onSurfaceTextureAvailable(SurfaceTexture s, int a, int c) { open(); }
-                  public void onSurfaceTextureSizeChanged(SurfaceTexture s, int a, int c) {}
-                  public boolean onSurfaceTextureDestroyed(SurfaceTexture s) { return true; }
-                  public void onSurfaceTextureUpdated(SurfaceTexture s) {}
-                });
-              }
-              Stereo stereo = new Stereo(this);
-              WebView web = new WebView(this);
-              web.getSettings().setJavaScriptEnabled(true);
-              web.getSettings().setDomStorageEnabled(true);
-              web.setWebViewClient(new WebViewClient());
-              web.setWebChromeClient(new WebChromeClient());
-              web.loadUrl("https://m.youtube.com");
-              FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w * 2 / 5, h * 2 / 3);
-              lp.leftMargin = w / 20; lp.topMargin = h / 6;
-              stereo.addView(web, lp);
-              root.addView(stereo, new FrameLayout.LayoutParams(w, h));
-              setContentView(root);
-              if (checkSelfPermission("android.permission.CAMERA") != 0)
-                requestPermissions(new String[]{"android.permission.CAMERA"}, 1);
-            }
-
-            @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) { open(); }
-            @Override protected void onResume() { super.onResume(); open(); }
-            @Override protected void onPause() { if (camera != null) camera.close(); camera = null; opening = false; super.onPause(); }
-
-            boolean opening;
-            void open() {
-              if (opening || camera != null || !eyes[0].isAvailable() || !eyes[1].isAvailable()
-                  || checkSelfPermission("android.permission.CAMERA") != 0) return;
-              opening = true;
-              try {
-                CameraManager m = (CameraManager) getSystemService(CAMERA_SERVICE);
-                String id = null;
-                for (String c : m.getCameraIdList())
-                  if (id == null && m.getCameraCharacteristics(c).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK) id = c;
-                m.openCamera(id, new CameraDevice.StateCallback() {
-                  public void onOpened(CameraDevice d) { camera = d; opening = false; preview(); }
-                  public void onDisconnected(CameraDevice d) { d.close(); camera = null; opening = false; }
-                  public void onError(CameraDevice d, int e) { d.close(); camera = null; opening = false; }
-                }, new Handler(Looper.getMainLooper()));
-              } catch (Exception e) { opening = false; }
-            }
-
-            void preview() {
-              try {
-                final CaptureRequest.Builder req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                Surface[] s = new Surface[2];
-                for (int i = 0; i < 2; i++) {
-                  eyes[i].getSurfaceTexture().setDefaultBufferSize(1280, 720);
-                  transform(eyes[i]);
-                  s[i] = new Surface(eyes[i].getSurfaceTexture());
-                  req.addTarget(s[i]);
+              Point p = new Point(); getWindowManager().getDefaultDisplay().getRealSize(p);
+              half = p.x / 2; high = p.y;
+          
+              app = web();
+              app.addJavascriptInterface(this, "Android");
+              app.setWebViewClient(new WebViewClient() {
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                  if (!"app.local".equals(r.getUrl().getHost())) return null;
+                  try { return new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html")); }
+                  catch (Exception e) { return null; }
                 }
-                camera.createCaptureSession(Arrays.asList(s), new CameraCaptureSession.StateCallback() {
-                  public void onConfigured(CameraCaptureSession c) {
-                    try { c.setRepeatingRequest(req.build(), null, null); } catch (Exception e) {}
-                  }
-                  public void onConfigureFailed(CameraCaptureSession c) {}
-                }, new Handler(Looper.getMainLooper()));
-              } catch (Exception e) {}
+              });
+              app.setWebChromeClient(new WebChromeClient() {
+                @Override public void onPermissionRequest(PermissionRequest r) { r.grant(r.getResources()); }
+                @Override public void onGeolocationPermissionsShowPrompt(String o, GeolocationPermissions.Callback c) { c.invoke(o, true, false); }
+              });
+          
+              stereo = new Stereo(this);
+              site = web(); site.setWebViewClient(new WebViewClient()); site.setWebChromeClient(new WebChromeClient());
+              FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(half * 4 / 5, high * 7 / 10);
+              lp.leftMargin = half / 10; lp.topMargin = high / 10;
+              stereo.addView(site, lp);
+              String[] names = {"Назад", "Закрити"};
+              for (int i = 0; i < 2; i++) {
+                final int n = i;
+                Button btn = new Button(this); btn.setText(names[i]);
+                btn.setOnClickListener(v -> { if (n == 0) site.goBack(); else app.evaluateJavascript("toggleFromApp()", null); });
+                FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(half / 4, high / 10);
+                l.leftMargin = half / 4 + i * half / 4; l.topMargin = high * 8 / 10;
+                stereo.addView(btn, l);
+              }
+              stereo.setVisibility(View.GONE);
+          
+              FrameLayout root = new FrameLayout(this);
+              root.addView(app); root.addView(stereo);
+              setContentView(root);
+              requestPermissions(new String[]{"android.permission.CAMERA", "android.permission.ACCESS_FINE_LOCATION"}, 1);
             }
-
-            void transform(TextureView v) {
-              int rot = getWindowManager().getDefaultDisplay().getRotation();
-              float w = v.getWidth(), h = v.getHeight(), cx = w / 2, cy = h / 2;
-              RectF view = new RectF(0, 0, w, h), buf = new RectF(0, 0, 720, 1280);
-              buf.offset(cx - buf.centerX(), cy - buf.centerY());
-              Matrix m = new Matrix();
-              m.setRectToRect(view, buf, Matrix.ScaleToFit.FILL);
-              float k = Math.max(h / 720f, w / 1280f);
-              m.postScale(k, k, cx, cy);
-              m.postRotate(90 * (rot - 2), cx, cy);
-              v.setTransform(m);
+          
+            WebView web() {
+              WebView w = new WebView(this);
+              WebSettings s = w.getSettings();
+              s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
+              s.setMediaPlaybackRequiresUserGesture(false); s.setGeolocationEnabled(true);
+              return w;
+            }
+          
+            @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) { app.loadUrl("https://app.local/index.html"); }
+          
+            @JavascriptInterface public void open(String url) {
+              runOnUiThread(() -> { stereo.setVisibility(View.VISIBLE); site.loadUrl(url); });
+            }
+            @JavascriptInterface public void close() {
+              runOnUiThread(() -> { stereo.setVisibility(View.GONE); site.loadUrl("about:blank"); px = -1; down = false; });
+            }
+            @JavascriptInterface public void pointer(float x, float y, boolean pinch) {
+              runOnUiThread(() -> {
+                if (stereo.getVisibility() != View.VISIBLE) return;
+                if (x >= 0) { px = x * half; py = y * high; }
+                if (pinch && !down) { down = true; downAt = SystemClock.uptimeMillis(); touch(MotionEvent.ACTION_DOWN); }
+                else if (pinch) touch(MotionEvent.ACTION_MOVE);
+                else if (down) { touch(MotionEvent.ACTION_UP); down = false; }
+                if (x < 0) px = -1;
+              });
+            }
+            void touch(int action) {
+              MotionEvent e = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, px, py, 0);
+              stereo.dispatchTouchEvent(e); e.recycle();
             }
           }
           EOF
+          mkdir -p app/src/main/assets
+          cp index.html app/src/main/assets/
       - run: gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with: { name: andriico-apk, path: app/build/outputs/apk/debug/app-debug.apk }
