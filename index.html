@@ -282,6 +282,17 @@ function web(u){
   wins.forEach(w=>w.open=false);wins[0].off=true;hidden=false;siteWin.open=true;siteWin.place(0,.1);webOpen=true;Android.open(u)}
 const inContent=(uv)=>uv&&uv.x*900>30&&uv.x*900<870&&(1-uv.y)*700>30&&(1-uv.y)*700<608;
 function toEye(point){const p=point.clone().applyQuaternion(cam.quaternion.clone().invert()), k=2*Math.tan(cam.fov*Math.PI/360); return p.z>=0?null:{x:.5+p.x/-p.z/(k*cam.aspect), y:.5-p.y/-p.z/k}}
+function sendHands(){
+  if(!Android.hands)return;
+  const vh2=2*D*Math.tan(cam.fov*Math.PI/360), W=hc.width, H=hc.height, out=[];
+  const add=(x,y,r)=>out.push((.5+(x-.5)*bg.scale.x/(vh2*cam.aspect)).toFixed(3),(.5+(y-.5)*bg.scale.y/vh2).toFixed(3),(r/H*bg.scale.y/vh2).toFixed(3));
+  for(const s of hands){ const l=s.d; if(!l)continue;
+    for(const j of [0,5,9,13,17])add(l[j].x,l[j].y,s.size*.24);
+    for(const f of [[0,1,2,3,4],[0,5,6,7,8],[0,9,10,11,12],[0,13,14,15,16],[0,17,18,19,20]])
+      for(let n=1;n<f.length;n++)for(let q=1;q<=4;q++){const a=l[f[n-1]],b=l[f[n]];add(a.x+(b.x-a.x)*q/4,a.y+(b.y-a.y)*q/4,s.size*.13)}
+  }
+  Android.hands(out.join(','));
+}
 function syncSite(){
   if(!webOpen)return;
   if(!siteWin.open){webOpen=false;Android.close();return}
@@ -470,7 +481,11 @@ function loop(t){
       let pt=null;
       if(k&&k.object.userData.win===siteWin&&inContent(k.uv))pt=k.point; else if(!typing&&g?.object===siteWin.m&&inContent(g.uv))pt=g.point;
       const e=pt&&toEye(pt);
-      if(e&&(s.touching||!s.grab)){pointer={x:e.x,y:e.y,down:s.pinch}; s.touching=s.pinch; if(s.pinch){s.was=true;return}}
+      if(e&&!s.pinch&&k&&k.point===pt){const o=s.hold;
+        if(!o||Math.hypot(e.x-o.x,e.y-o.y)>.035)s.hold={x:e.x,y:e.y,t};
+        else if(!o.done&&t-o.t>350){o.done=true;s.tapUntil=t+80;click()}}
+      else s.hold=null;
+      if(e&&(s.touching||!s.grab)){pointer={x:e.x,y:e.y,down:s.pinch||t<s.tapUntil}; s.touching=s.pinch; if(s.pinch){s.was=true;return}}
       else if(!s.pinch)s.touching=false;
     }
     const pw=g?.object.userData.win;
@@ -499,7 +514,7 @@ function loop(t){
     }
     if(s.grab)grabs.push(s);
   });
-  if(webOpen){if(pointer)Android.pointer(pointer.x,pointer.y,!!pointer.down); else Android.pointer(-1,-1,false); syncSite()}
+  if(webOpen){if(pointer)Android.pointer(pointer.x,pointer.y,!!pointer.down); else Android.pointer(-1,-1,false); syncSite(); sendHands()}
   const [a]=grabs, b=a&&hands.find(o=>o!==a&&o.pinch); if(!b)hands.forEach(o=>o.base=null);
   if(b){
     const o=a.grab.o, dist=Math.hypot(a.mid.x-b.mid.x,a.mid.y-b.mid.y);
