@@ -22,7 +22,7 @@ jobs:
           android {
             namespace 'com.andriico.mr'
             compileSdk 34
-            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 5; versionName '0.5' }
+            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 7; versionName '0.7' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -63,8 +63,29 @@ jobs:
               Stereo(Context c) { super(c); setWillNotDraw(false); }
               @Override protected void onSizeChanged(int w, int h, int ow, int oh) { half = w / 2; high = h; }
               void eye(Canvas c) { c.clipRect(0, 0, half, high); super.dispatchDraw(c); if (px >= 0) { dot.setColor(down ? Color.GRAY : Color.WHITE); c.drawCircle(px, py, 14, dot); } }
+              Bitmap shown, next; boolean copying;
+              Path hole = new Path();
+              @Override protected boolean drawChild(Canvas c, View child, long time) {
+                c.save(); c.clipOutPath(hole);
+                boolean r = super.drawChild(c, child, time);
+                c.restore(); return r;
+              }
+              void copy() {
+                if (copying || half <= 0) return;
+                if (next == null || next.getWidth() != half * 3 / 4) next = Bitmap.createBitmap(half * 3 / 4, high * 3 / 4, Bitmap.Config.ARGB_8888);
+                int[] at = new int[2]; getLocationInWindow(at);
+                copying = true;
+                try {
+                  PixelCopy.request(getWindow(), new Rect(at[0], at[1], at[0] + half, at[1] + high), next, result -> {
+                    if (result == PixelCopy.SUCCESS) { Bitmap t = shown; shown = next; next = t; }
+                    copying = false;
+                  }, new Handler(Looper.getMainLooper()));
+                } catch (Exception e) { copying = false; }
+              }
               @Override protected void dispatchDraw(Canvas c) {
-                eye(c); c.save(); c.translate(half, 0); eye(c); c.restore(); postInvalidateOnAnimation();
+                eye(c); if (shown != null) c.drawBitmap(shown, null, new Rect(half, 0, half * 2, high), null);
+                dot.setColor(Color.WHITE); dot.setTextSize(30); c.drawText("v7", half / 2, high - 12, dot);
+                copy(); postInvalidateOnAnimation();
               }
             }
           
@@ -98,7 +119,6 @@ jobs:
               stereo = new Stereo(this);
               site = web(); site.setWebViewClient(new WebViewClient()); site.setWebChromeClient(new WebChromeClient());
               FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(half * 4 / 5, half * 4 / 5 * 578 / 840);
-              site.setLayerType(View.LAYER_TYPE_HARDWARE, null);
               stereo.addView(site, lp);
               stereo.setVisibility(View.GONE);
           
@@ -121,6 +141,15 @@ jobs:
             @JavascriptInterface public void open(String url) {
               runOnUiThread(() -> { stereo.setVisibility(View.VISIBLE); site.loadUrl(url); });
             }
+            @JavascriptInterface public void hands(String data) {
+              runOnUiThread(() -> {
+                Path p = new Path();
+                String[] n = data.split(",");
+                for (int i = 0; i + 2 < n.length; i += 3)
+                  p.addCircle(Float.parseFloat(n[i]) * half, Float.parseFloat(n[i + 1]) * high, Float.parseFloat(n[i + 2]) * high, Path.Direction.CW);
+                stereo.hole = p;
+              });
+            }
             @JavascriptInterface public void back() { runOnUiThread(() -> site.goBack()); }
             @JavascriptInterface public void place(float cx, float cy, float w, float h, float deg) {
               runOnUiThread(() -> {
@@ -128,7 +157,7 @@ jobs:
                 if (bw == 0) return;
                 site.setVisibility(w > 0 ? View.VISIBLE : View.INVISIBLE);
                 site.setTranslationX(cx * half - bw / 2); site.setTranslationY(cy * high - bh / 2);
-                site.setScaleX(w * half / bw); site.setScaleY(h * high / bh); site.setRotation(deg);
+                site.setScaleX(w * half * 0.95f / bw); site.setScaleY(h * high * 0.95f / bh); site.setRotation(deg);
               });
             }
             @JavascriptInterface public void close() {
