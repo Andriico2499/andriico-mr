@@ -22,7 +22,7 @@ jobs:
           android {
             namespace 'com.andriico.mr'
             compileSdk 34
-            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 3; versionName '0.3' }
+            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 4; versionName '0.4' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -61,7 +61,7 @@ jobs:
             class Stereo extends FrameLayout {
               Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
               Stereo(Context c) { super(c); setWillNotDraw(false); }
-              void eye(Canvas c) { super.dispatchDraw(c); if (px >= 0) { dot.setColor(down ? Color.GRAY : Color.WHITE); c.drawCircle(px, py, 14, dot); } }
+              void eye(Canvas c) { c.clipRect(0, 0, half, high); super.dispatchDraw(c); if (px >= 0) { dot.setColor(down ? Color.GRAY : Color.WHITE); c.drawCircle(px, py, 14, dot); } }
               @Override protected void dispatchDraw(Canvas c) {
                 eye(c); c.save(); c.translate(half, 0); eye(c); c.restore(); postInvalidateOnAnimation();
               }
@@ -96,18 +96,8 @@ jobs:
           
               stereo = new Stereo(this);
               site = web(); site.setWebViewClient(new WebViewClient()); site.setWebChromeClient(new WebChromeClient());
-              FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(half * 4 / 5, high * 7 / 10);
-              lp.leftMargin = half / 10; lp.topMargin = high / 10;
+              FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(half * 4 / 5, half * 4 / 5 * 578 / 840);
               stereo.addView(site, lp);
-              String[] names = {"Назад", "Закрити"};
-              for (int i = 0; i < 2; i++) {
-                final int n = i;
-                Button btn = new Button(this); btn.setText(names[i]);
-                btn.setOnClickListener(v -> { if (n == 0) site.goBack(); else app.evaluateJavascript("toggleFromApp()", null); });
-                FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(half / 4, high / 10);
-                l.leftMargin = half / 4 + i * half / 4; l.topMargin = high * 8 / 10;
-                stereo.addView(btn, l);
-              }
               stereo.setVisibility(View.GONE);
           
               FrameLayout root = new FrameLayout(this);
@@ -128,6 +118,15 @@ jobs:
           
             @JavascriptInterface public void open(String url) {
               runOnUiThread(() -> { stereo.setVisibility(View.VISIBLE); site.loadUrl(url); });
+            }
+            @JavascriptInterface public void back() { runOnUiThread(() -> site.goBack()); }
+            @JavascriptInterface public void place(float cx, float cy, float w, float h, float deg) {
+              runOnUiThread(() -> {
+                float bw = half * 4 / 5, bh = half * 4 / 5 * 578 / 840;
+                site.setVisibility(w > 0 ? View.VISIBLE : View.INVISIBLE);
+                site.setTranslationX(cx * half - bw / 2); site.setTranslationY(cy * high - bh / 2);
+                site.setScaleX(w * half / bw); site.setScaleY(h * high / bh); site.setRotation(deg);
+              });
             }
             @JavascriptInterface public void close() {
               runOnUiThread(() -> { stereo.setVisibility(View.GONE); site.loadUrl("about:blank"); px = -1; down = false; });
