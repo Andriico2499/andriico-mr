@@ -173,7 +173,7 @@ class Win{
     if(sig===this.sig) return; this.sig=sig;
     const g=this.c.getContext('2d'),w=this.w,hh=this.h; g.setTransform(2,0,0,2,0,0); g.clearRect(0,0,w,hh);
     const rr=(x,y,a,b,r,c)=>{g.fillStyle=c;g.beginPath();g.roundRect(x,y,a,b,r);g.fill()};
-    g.textAlign='center'; g.textBaseline='middle';
+    g.textAlign='center'; g.textBaseline='middle'; this.frame?.(g);
     if(!this.bare){rr(0,0,w,hh,30,'rgba(58,58,62,.92)'); if(this.name!=='клавіатура'){g.fillStyle='#fff';g.font='600 28px system-ui';g.fillText(this.name[0].toUpperCase()+this.name.slice(1),w/2,36)} this.extra?.(g)}
     for(const b of this.btns){
       const on=hov.some(o=>o.l===b.l);
@@ -273,9 +273,25 @@ function click(){
   o.frequency.value=1100; g.gain.setValueAtTime(.25,n); g.gain.exponentialRampToValueAtTime(.001,n+.06);
   o.connect(g).connect(audio.destination); o.start(n); o.stop(n+.07);
 }
-let webOpen=false;
-function web(u){webOpen=true;wins.forEach(w=>w.open=false);wins[0].off=true;Android.open(u)}
-function toggle(){ click(); if(webOpen){webOpen=false;Android.close()} if(wins[0]?.off){wins[0].off=false;hidden=true}hidden=!hidden; if(!hidden&&wins[0]){wins[0].place(0,0);wins[0].m.position.multiplyScalar(.85);wins[0].save()}}
+let webOpen=false, siteWin;
+function web(u){
+  if(!siteWin){
+    siteWin=new Win('сайт',900,700,w=>{w.bare=true; w.btn(60,632,130,56,'‹',()=>Android.back?.(),44); w.btn(710,632,130,56,'✕',()=>{w.open=false},32)},[0,.1]);
+    siteWin.frame=g=>{g.strokeStyle='rgba(255,255,255,.22)';g.lineWidth=28;g.beginPath();g.roundRect(15,15,870,608,30);g.stroke();g.fillStyle='#fff';g.beginPath();g.roundRect(270,650,360,18,9);g.fill()};
+  }
+  wins.forEach(w=>w.open=false);wins[0].off=true;hidden=false;siteWin.open=true;siteWin.place(0,.1);webOpen=true;Android.open(u)}
+const inContent=(uv)=>uv&&uv.x*900>30&&uv.x*900<870&&(1-uv.y)*700>30&&(1-uv.y)*700<608;
+function toEye(point){const p=point.clone().applyQuaternion(cam.quaternion.clone().invert()), k=2*Math.tan(cam.fov*Math.PI/360); return p.z>=0?null:{x:.5+p.x/-p.z/(k*cam.aspect), y:.5-p.y/-p.z/k}}
+function syncSite(){
+  if(!webOpen)return;
+  if(!siteWin.open){webOpen=false;Android.close();return}
+  const m=siteWin.m; m.updateMatrixWorld();
+  const at=(x,y)=>toEye(m.localToWorld(new T.Vector3((x/900-.5)*900/460,(.5-y/700)*700/460,0)));
+  const c=at(450,319), l=at(30,319), r=at(870,319), t=at(450,30), b=at(450,608), a=cam.aspect*innerHeight;
+  if(Android.place){ if(!c||!l||!r||!t||!b||!m.visible)Android.place(0,0,0,0,0);
+    else{const dx=(r.x-l.x)*a, dy=(r.y-l.y)*innerHeight; Android.place(c.x,c.y,Math.hypot(dx,dy)/a,Math.hypot((b.x-t.x)*a,(b.y-t.y)*innerHeight)/innerHeight,Math.atan2(dy,dx)*180/Math.PI)}}
+}
+function toggle(){ if(siteWin)siteWin.open=false; click(); if(webOpen){webOpen=false;Android.close()} if(wins[0]?.off){wins[0].off=false;hidden=true}hidden=!hidden; if(!hidden&&wins[0]){wins[0].place(0,0);wins[0].m.position.multiplyScalar(.85);wins[0].save()}}
 const goal=new T.Quaternion(), pos=new T.Vector3();
 function orient(e){
   if(e.alpha==null)return;
@@ -420,19 +436,20 @@ function loop(t){
   const W=innerWidth,H=innerHeight; if(size!==W+'x'+H){size=W+'x'+H;R.setSize(W,H)} cam.aspect=W/2/H; cam.updateProjectionMatrix();
   const vh=2*D*Math.tan(cam.fov*Math.PI/360), va=v.videoWidth/v.videoHeight, k=Math.max(vh,vh*cam.aspect/va);
   bg.scale.set(k*va,k,1); hp.scale.copy(bg.scale);
-  cam.quaternion.slerp(goal,1-Math.exp(-(t-(loop.at||t))/35)); loop.at=t; const dt=Math.min(.05,(t-(paint.at||t))/1000); paint.at=t; checkDark(t); track(t); if(t-painted>30){paint(t,Math.min(.1,(t-painted)/1000));painted=t} palmButton(t); live(dt,t);
-  if(webOpen){const h=hands.find(x=>x.d&&!x.palm);
-    if(h){const p=h.pinch?h.mid:h.d[8], vh2=2*D*Math.tan(cam.fov*Math.PI/360);
-      Android.pointer(.5+(p.x-.5)*bg.scale.x/(vh2*cam.aspect), .5+(p.y-.5)*bg.scale.y/vh2, !!h.pinch)}
-    else Android.pointer(-1,-1,false)} scene.updateMatrixWorld();
+  cam.quaternion.slerp(goal,1-Math.exp(-(t-(loop.at||t))/35)); loop.at=t; const dt=Math.min(.05,(t-(paint.at||t))/1000); paint.at=t; checkDark(t); track(t); if(t-painted>30){paint(t,Math.min(.1,(t-painted)/1000));painted=t} palmButton(t); live(dt,t); scene.updateMatrixWorld();
   const seen=wins.filter((w,i)=>{w.m.visible=!vr&&!hidden&&(i?w.open:!w.off)&&!far(w);return w.m.visible});
   const hov=new Map(seen.map(w=>[w,[]])), grabs=[];
-  lasers.forEach(z=>z.l.visible=z.dot.visible=false);
+  lasers.forEach(z=>z.l.visible=z.dot.visible=false); let pointer=null;
   const things=[...seen.map(w=>w.m),...(vr?objs:[])];
   hands.forEach((s,n)=>{
     if(!s.d)return;
     const onBar=Math.abs((s.tip.x-.5)*bg.scale.x)<.5&&Math.abs((.5-s.tip.y)*bg.scale.y+.9)<.1;
     if(!onBar){s.bar=0;s.barDone=false} else if(!s.bar)s.bar=t; else if(!s.barDone&&t-s.bar>600){s.barDone=true;toggle()}
+    if(!vr&&s.fist&&!s.palm){
+      aim(s.d[9]);
+      if(!s.fw){const q0=ray.intersectObjects(seen.map(w=>w.m))[0]; if(q0){s.fw={w:q0.object.userData.win,d:q0.distance,off:q0.object.position.clone().sub(ray.ray.direction.clone().multiplyScalar(q0.distance))};click()}}
+      else{const f=s.fw, m=f.w.m; m.position.lerp(ray.ray.direction.clone().multiplyScalar(f.d).add(f.off),.35); m.lookAt(0,0,0); if(f.w.flat)m.rotateX(-.9); f.w.gps=here}
+    } else if(s.fw){s.fw.w.save();s.fw=null}
     if(vr||s.fist||s.palm){s.cur=null;s.grab=null;return}
     let typing=false, cur=null;
     aim(s.d[8]); const k=ray.intersectObjects(seen.map(w=>w.m))[0];
@@ -448,6 +465,13 @@ function loop(t){
       const end=ray.ray.direction.clone().multiplyScalar(g?g.distance:3), z=lasers[n];
       z.l.geometry.setFromPoints([tip,end]); z.dot.position.copy(end); z.l.visible=z.dot.visible=true;
       const w=g?.object.userData.win, b=w&&g.uv&&pick(w,g.uv); if(b)hov.get(w).push(b);
+    }
+    if(webOpen){
+      let pt=null;
+      if(k&&k.object.userData.win===siteWin&&inContent(k.uv))pt=k.point; else if(!typing&&g?.object===siteWin.m&&inContent(g.uv))pt=g.point;
+      const e=pt&&toEye(pt);
+      if(e&&(s.touching||!s.grab)){pointer={x:e.x,y:e.y,down:s.pinch}; s.touching=s.pinch; if(s.pinch){s.was=true;return}}
+      else if(!s.pinch)s.touching=false;
     }
     const pw=g?.object.userData.win;
     if(s.pinch&&pw?.name==='малюнок'&&g.uv){const x=g.uv.x*pw.w,y=(1-g.uv.y)*pw.h;
@@ -475,6 +499,7 @@ function loop(t){
     }
     if(s.grab)grabs.push(s);
   });
+  if(webOpen){if(pointer)Android.pointer(pointer.x,pointer.y,!!pointer.down); else Android.pointer(-1,-1,false); syncSite()}
   const [a]=grabs, b=a&&hands.find(o=>o!==a&&o.pinch); if(!b)hands.forEach(o=>o.base=null);
   if(b){
     const o=a.grab.o, dist=Math.hypot(a.mid.x-b.mid.x,a.mid.y-b.mid.y);
