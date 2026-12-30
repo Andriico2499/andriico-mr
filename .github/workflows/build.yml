@@ -22,7 +22,7 @@ jobs:
           android {
             namespace 'com.andriico.mr'
             compileSdk 34
-            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 7; versionName '0.7' }
+            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 8; versionName '0.8' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -46,57 +46,27 @@ jobs:
           EOF
           cat > app/src/main/java/com/andriico/mr/Main.java <<'EOF'
           package com.andriico.mr;
-          import android.app.Activity;
+          import android.app.*;
           import android.content.Context;
           import android.graphics.*;
+          import android.hardware.display.*;
+          import android.media.*;
           import android.os.*;
           import android.view.*;
           import android.webkit.*;
           import android.widget.*;
-          
+
           public class Main extends Activity {
-            WebView app, site; Stereo stereo; int half, high;
-            float px = -1, py; boolean down; long downAt;
-          
-            class Stereo extends FrameLayout {
-              Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
-              Stereo(Context c) { super(c); setWillNotDraw(false); }
-              @Override protected void onSizeChanged(int w, int h, int ow, int oh) { half = w / 2; high = h; }
-              void eye(Canvas c) { c.clipRect(0, 0, half, high); super.dispatchDraw(c); if (px >= 0) { dot.setColor(down ? Color.GRAY : Color.WHITE); c.drawCircle(px, py, 14, dot); } }
-              Bitmap shown, next; boolean copying;
-              Path hole = new Path();
-              @Override protected boolean drawChild(Canvas c, View child, long time) {
-                c.save(); c.clipOutPath(hole);
-                boolean r = super.drawChild(c, child, time);
-                c.restore(); return r;
-              }
-              void copy() {
-                if (copying || half <= 0) return;
-                if (next == null || next.getWidth() != half * 3 / 4) next = Bitmap.createBitmap(half * 3 / 4, high * 3 / 4, Bitmap.Config.ARGB_8888);
-                int[] at = new int[2]; getLocationInWindow(at);
-                copying = true;
-                try {
-                  PixelCopy.request(getWindow(), new Rect(at[0], at[1], at[0] + half, at[1] + high), next, result -> {
-                    if (result == PixelCopy.SUCCESS) { Bitmap t = shown; shown = next; next = t; }
-                    copying = false;
-                  }, new Handler(Looper.getMainLooper()));
-                } catch (Exception e) { copying = false; }
-              }
-              @Override protected void dispatchDraw(Canvas c) {
-                eye(c); if (shown != null) c.drawBitmap(shown, null, new Rect(half, 0, half * 2, high), null);
-                dot.setColor(Color.WHITE); dot.setTextSize(30); c.drawText("v7", half / 2, high - 12, dot);
-                copy(); postInvalidateOnAnimation();
-              }
-            }
-          
+            static final int PW = 1280, PH = 880;
+            WebView app, site; View screen; Bitmap frame; Presentation pres;
+            float cx, cy, pw, ph, deg, px = -1, py; boolean shown, down; long downAt; Path hole = new Path();
+
             @Override public void onCreate(Bundle b) {
               super.onCreate(b);
               getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              WindowManager.LayoutParams wl = getWindow().getAttributes(); wl.preferredRefreshRate = 120; getWindow().setAttributes(wl);
               getWindow().getDecorView().setSystemUiVisibility(5894);
-              Point p = new Point(); getWindowManager().getDefaultDisplay().getRealSize(p);
-              half = p.x / 2; high = p.y;
-          
-              app = web();
+              app = web(this);
               app.addJavascriptInterface(this, "Android");
               app.setWebViewClient(new WebViewClient() {
                 @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
@@ -115,67 +85,101 @@ jobs:
                 @Override public void onPermissionRequest(PermissionRequest r) { r.grant(r.getResources()); }
                 @Override public void onGeolocationPermissionsShowPrompt(String o, GeolocationPermissions.Callback c) { c.invoke(o, true, false); }
               });
-          
-              stereo = new Stereo(this);
-              site = web(); site.setWebViewClient(new WebViewClient()); site.setWebChromeClient(new WebChromeClient());
-              FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(half * 4 / 5, half * 4 / 5 * 578 / 840);
-              stereo.addView(site, lp);
-              stereo.setVisibility(View.GONE);
-          
+
+              // The site runs on an off-screen display; each of its frames is drawn once per eye.
+              ImageReader reader = ImageReader.newInstance(PW, PH, PixelFormat.RGBA_8888, 3);
+              DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+              VirtualDisplay vd = dm.createVirtualDisplay("web", PW, PH, 320, reader.getSurface(), DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
+              pres = new Presentation(this, vd.getDisplay());
+              site = web(pres.getContext()); site.setWebViewClient(new WebViewClient()); site.setWebChromeClient(new WebChromeClient());
+              pres.setContentView(site); pres.show();
+              reader.setOnImageAvailableListener(r -> {
+                Image im = r.acquireLatestImage();
+                if (im == null) return;
+                Image.Plane p = im.getPlanes()[0];
+                int w = p.getRowStride() / p.getPixelStride();
+                if (frame == null || frame.getWidth() != w) frame = Bitmap.createBitmap(w, PH, Bitmap.Config.ARGB_8888);
+                frame.copyPixelsFromBuffer(p.getBuffer()); im.close(); screen.invalidate();
+              }, new Handler(Looper.getMainLooper()));
+
+              screen = new View(this) {
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                @Override protected void onDraw(Canvas c) {
+                  if (!shown) return;
+                  float half = getWidth() / 2f, high = getHeight();
+                  for (int eye = 0; eye < 2; eye++) {
+                    c.save(); c.translate(eye * half, 0); c.clipRect(0, 0, half, high);
+                    c.save(); c.clipOutPath(hole);
+                    c.translate(cx * half, cy * high); c.rotate(deg);
+                    if (frame != null && pw > 0) c.drawBitmap(frame, new Rect(0, 0, PW, PH),
+                        new RectF(-pw * half / 2, -ph * high / 2, pw * half / 2, ph * high / 2), paint);
+                    c.restore();
+                    if (px >= 0) { paint.setColor(down ? Color.GRAY : Color.WHITE); c.drawCircle(px * half, py * high, 12, paint); }
+                    paint.setColor(Color.WHITE); paint.setTextSize(28); c.drawText("v8", half / 2, high - 12, paint);
+                    c.restore();
+                  }
+                }
+              };
               FrameLayout root = new FrameLayout(this);
-              root.addView(app); root.addView(stereo);
+              root.addView(app); root.addView(screen);
               setContentView(root);
               requestPermissions(new String[]{"android.permission.CAMERA", "android.permission.ACCESS_FINE_LOCATION"}, 1);
             }
-          
-            WebView web() {
-              WebView w = new WebView(this);
+
+            WebView web(Context c) {
+              WebView w = new WebView(c);
               WebSettings s = w.getSettings();
               s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
               s.setMediaPlaybackRequiresUserGesture(false); s.setGeolocationEnabled(true);
               return w;
             }
-          
+
             @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) { app.loadUrl("https://app.local/index.html"); }
-          
-            @JavascriptInterface public void open(String url) {
-              runOnUiThread(() -> { stereo.setVisibility(View.VISIBLE); site.loadUrl(url); });
+
+            @JavascriptInterface public void open(String url) { runOnUiThread(() -> { shown = true; site.loadUrl(url); screen.invalidate(); }); }
+            @JavascriptInterface public void close() { runOnUiThread(() -> { shown = false; down = false; px = -1; site.loadUrl("about:blank"); screen.invalidate(); }); }
+            @JavascriptInterface public void back() { runOnUiThread(() -> site.goBack()); }
+            @JavascriptInterface public void submit(String text) {
+              runOnUiThread(() -> {
+                String u = String.valueOf(site.getUrl()), q = android.net.Uri.encode(text);
+                site.loadUrl(u.contains("youtube") ? "https://m.youtube.com/results?search_query=" + q : "https://www.google.com/search?q=" + q);
+              });
+            }
+            @JavascriptInterface public void place(float x, float y, float w, float h, float d) {
+              runOnUiThread(() -> { cx = x; cy = y; pw = w; ph = h; deg = d; screen.invalidate(); });
             }
             @JavascriptInterface public void hands(String data) {
               runOnUiThread(() -> {
+                float half = screen.getWidth() / 2f, high = screen.getHeight();
                 Path p = new Path();
                 String[] n = data.split(",");
                 for (int i = 0; i + 2 < n.length; i += 3)
                   p.addCircle(Float.parseFloat(n[i]) * half, Float.parseFloat(n[i + 1]) * high, Float.parseFloat(n[i + 2]) * high, Path.Direction.CW);
-                stereo.hole = p;
+                hole = p; screen.invalidate();
               });
-            }
-            @JavascriptInterface public void back() { runOnUiThread(() -> site.goBack()); }
-            @JavascriptInterface public void place(float cx, float cy, float w, float h, float deg) {
-              runOnUiThread(() -> {
-                float bw = site.getWidth(), bh = site.getHeight();
-                if (bw == 0) return;
-                site.setVisibility(w > 0 ? View.VISIBLE : View.INVISIBLE);
-                site.setTranslationX(cx * half - bw / 2); site.setTranslationY(cy * high - bh / 2);
-                site.setScaleX(w * half * 0.95f / bw); site.setScaleY(h * high * 0.95f / bh); site.setRotation(deg);
-              });
-            }
-            @JavascriptInterface public void close() {
-              runOnUiThread(() -> { stereo.setVisibility(View.GONE); site.loadUrl("about:blank"); px = -1; down = false; });
             }
             @JavascriptInterface public void pointer(float x, float y, boolean pinch) {
               runOnUiThread(() -> {
-                if (stereo.getVisibility() != View.VISIBLE) return;
-                if (x >= 0) { px = x * half; py = y * high; }
-                if (pinch && !down) { down = true; downAt = SystemClock.uptimeMillis(); touch(MotionEvent.ACTION_DOWN); }
-                else if (pinch) touch(MotionEvent.ACTION_MOVE);
-                else if (down) { touch(MotionEvent.ACTION_UP); down = false; }
-                if (x < 0) px = -1;
+                if (!shown || pw <= 0) return;
+                px = x; if (x >= 0) py = y;
+                float half = screen.getWidth() / 2f, high = screen.getHeight();
+                float[] pt = {(x - cx) * half, (y - cy) * high};
+                Matrix m = new Matrix(); m.setRotate(-deg); m.mapPoints(pt);
+                float sx = (pt[0] / (pw * half) + .5f) * PW, sy = (pt[1] / (ph * high) + .5f) * PH;
+                if (pinch && !down) { down = true; downAt = SystemClock.uptimeMillis(); touch(MotionEvent.ACTION_DOWN, sx, sy); }
+                else if (pinch) touch(MotionEvent.ACTION_MOVE, sx, sy);
+                else if (down) {
+                  down = false; touch(MotionEvent.ACTION_UP, sx, sy);
+                  site.postDelayed(() -> site.evaluateJavascript("/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)",
+                      v -> { if ("true".equals(v)) app.evaluateJavascript("openKb()", null); }), 400);
+                }
+                screen.invalidate();
               });
             }
-            void touch(int action) {
-              MotionEvent e = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, px, py, 0);
-              stereo.dispatchTouchEvent(e); e.recycle();
+            void touch(int action, float x, float y) {
+              MotionEvent e = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, x, y, 0);
+              e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+              pres.getWindow().getDecorView().dispatchTouchEvent(e); e.recycle();
             }
           }
           EOF
