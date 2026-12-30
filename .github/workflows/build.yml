@@ -22,7 +22,7 @@ jobs:
           android {
             namespace 'com.andriico.mr'
             compileSdk 34
-            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 10; versionName '1.0' }
+            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 11; versionName '1.1' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -129,7 +129,7 @@ jobs:
                     if (frame != null && quad != null) c.drawBitmap(frame, matrix(eye, half, high), paint);
                     c.restore();
                     if (px >= 0) { paint.setColor(down ? Color.GRAY : Color.WHITE); c.drawCircle(px * half, py * high, 12, paint); }
-                    paint.setColor(Color.WHITE); paint.setTextSize(28); c.drawText("v10  " + site.getProgress() + "%  f" + frames + "  " + error, half / 4, high - 12, paint);
+                    paint.setColor(Color.WHITE); paint.setTextSize(28); c.drawText("v11  " + site.getProgress() + "%  f" + frames + "  " + error, half / 4, high - 12, paint);
                     c.restore();
                   }
                 }
@@ -145,6 +145,23 @@ jobs:
             float[] src = {0, 0, PW, 0, PW, PH, 0, PH}, dst = new float[8];
             for (int i = 0; i < 8; i += 2) { dst[i] = quad[eye * 8 + i] * half; dst[i + 1] = quad[eye * 8 + i + 1] * high; }
             Matrix m = new Matrix(); m.setPolyToPoly(src, 0, dst, 0, 4); return m;
+          }
+
+          // Joy-Cons and other Bluetooth gamepads
+          @Override public boolean dispatchKeyEvent(KeyEvent e) {
+            int k = e.getKeyCode();
+            if (KeyEvent.isGamepadButton(k)) {
+              app.evaluateJavascript("window.pad&&pad(" + k + "," + (e.getAction() == KeyEvent.ACTION_DOWN) + ")", null);
+              return true;
+            }
+            return super.dispatchKeyEvent(e);
+          }
+          @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
+            if ((e.getSource() & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) return super.dispatchGenericMotionEvent(e);
+            float x = e.getAxisValue(MotionEvent.AXIS_X) + e.getAxisValue(MotionEvent.AXIS_HAT_X);
+            float z = e.getAxisValue(MotionEvent.AXIS_Y) + e.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            app.evaluateJavascript("window.padStick&&padStick(" + x + "," + z + ")", null);
+            return true;
           }
 
           WebView web(Context c) {
