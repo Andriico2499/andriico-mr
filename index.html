@@ -309,7 +309,7 @@ function click(){
 }
 let webOpen=false, siteWin, cinema=false;
 window.openKb=()=>{const k=wins[3];q='';k.open=true;k.place(0,-.8);click()};
-function web(u){
+function web(u){syncSite.last=null;
   if(!siteWin){
     siteWin=new Win('сайт',900,700,w=>{w.bare=true; w.btn(30,632,100,58,'‹',()=>Android.back?.(),44); w.btn(140,632,110,58,'⛶',()=>w.m.scale.setScalar(w.m.scale.x>1.2?1:1.5),36); w.btn(650,632,110,58,'🌙',()=>cinema=!cinema,32); w.btn(770,632,100,58,'✕',()=>{w.open=false},32)},[0,.1]);
     siteWin.frame=g=>{g.strokeStyle='rgba(255,255,255,.22)';g.lineWidth=28;g.beginPath();g.roundRect(15,15,870,608,30);g.stroke();g.fillStyle='#fff';g.beginPath();g.roundRect(270,650,360,18,9);g.fill()};
@@ -318,7 +318,7 @@ function web(u){
 const inContent=(uv)=>uv&&uv.x*900>30&&uv.x*900<870&&(1-uv.y)*700>30&&(1-uv.y)*700<608;
 function toEye(point){const p=point.clone().applyQuaternion(cam.quaternion.clone().invert()), k=2*Math.tan(cam.fov*Math.PI/360); return p.z>=0?null:{x:.5+p.x/-p.z/(k*cam.aspect), y:.5-p.y/-p.z/k}}
 function sendHands(){
-  if(!Android.hands)return;
+  if(!Android.hands||performance.now()-(sendHands.at||0)<45)return; sendHands.at=performance.now();
   const vh2=2*D*Math.tan(cam.fov*Math.PI/360), W=hc.width, H=hc.height, out=[];
   const add=(x,y,r)=>out.push((.5+(x-.5)*bg.scale.x/(vh2*cam.aspect)).toFixed(3),(.5+(y-.5)*bg.scale.y/vh2).toFixed(3),(r/H*bg.scale.y/vh2).toFixed(3));
   for(const s of hands){ const l=s.d; if(!l)continue;
@@ -332,10 +332,11 @@ function syncSite(){
   if(!webOpen)return;
   if(!siteWin.open){cinema=false;wins[3].open=false;webOpen=false;Android.close();return}
   const m=siteWin.m; m.updateMatrixWorld();
-  const at=(x,y)=>toEye(m.localToWorld(new T.Vector3((x/900-.5)*900/460,(.5-y/700)*700/460,0)));
-  const c=at(450,319), l=at(30,319), r=at(870,319), t=at(450,30), b=at(450,608), a=cam.aspect*innerHeight;
-  if(Android.place){ if(!c||!l||!r||!t||!b||!m.visible)Android.place(0,0,0,0,0);
-    else{const dx=(r.x-l.x)*a, dy=(r.y-l.y)*innerHeight; Android.place(c.x,c.y,Math.hypot(dx,dy)/a,Math.hypot((b.x-t.x)*a,(b.y-t.y)*innerHeight)/innerHeight,Math.atan2(dy,dx)*180/Math.PI)}}
+  const out=[], right=new T.Vector3(1,0,0).applyQuaternion(cam.quaternion);
+  if(m.visible)for(const e of [-.03,.03])for(const [x,y] of [[30,30],[870,30],[870,608],[30,608]]){
+    const p=toEye(m.localToWorld(new T.Vector3((x/900-.5)*900/460,(.5-y/700)*700/460,0)).addScaledVector(right,-e));
+    if(p)out.push(p.x.toFixed(4),p.y.toFixed(4))}
+  const q=out.join(','); if(q!==syncSite.last){syncSite.last=q;Android.quad?.(q)}
 }
 function toggle(){ if(siteWin)siteWin.open=false; click(); if(webOpen){webOpen=false;Android.close()} if(wins[0]?.off){wins[0].off=false;hidden=true}hidden=!hidden; if(!hidden&&wins[0]){wins[0].place(0,0);wins[0].m.position.multiplyScalar(.85);wins[0].save()}}
 const goal=new T.Quaternion(), pos=new T.Vector3();
