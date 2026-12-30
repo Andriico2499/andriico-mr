@@ -22,7 +22,7 @@ jobs:
           android {
             namespace 'com.andriico.mr'
             compileSdk 34
-            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 8; versionName '0.8' }
+            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 9; versionName '0.9' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -57,9 +57,9 @@ jobs:
           import android.widget.*;
 
           public class Main extends Activity {
-            static final int PW = 1280, PH = 880;
+            static final int PW = 960, PH = 660;
             WebView app, site; View screen; Bitmap frame; Presentation pres;
-            float cx, cy, pw, ph, deg, px = -1, py; boolean shown, down; long downAt; Path hole = new Path();
+            float[] quad; String error = ""; float px = -1, py; boolean shown, down; long downAt; Path hole = new Path();
 
             @Override public void onCreate(Bundle b) {
               super.onCreate(b);
@@ -89,9 +89,16 @@ jobs:
               // The site runs on an off-screen display; each of its frames is drawn once per eye.
               ImageReader reader = ImageReader.newInstance(PW, PH, PixelFormat.RGBA_8888, 3);
               DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
-              VirtualDisplay vd = dm.createVirtualDisplay("web", PW, PH, 320, reader.getSurface(), DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
+              VirtualDisplay vd = dm.createVirtualDisplay("web", PW, PH, 240, reader.getSurface(), DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
               pres = new Presentation(this, vd.getDisplay());
-              site = web(pres.getContext()); site.setWebViewClient(new WebViewClient()); site.setWebChromeClient(new WebChromeClient());
+              site = web(pres.getContext()); site.setBackgroundColor(Color.BLACK);
+              site.getSettings().setUserAgentString(site.getSettings().getUserAgentString().replace("; wv", ""));
+              site.setWebViewClient(new WebViewClient() {
+                @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                  if (r.isForMainFrame()) { error = String.valueOf(e.getDescription()); screen.invalidate(); }
+                }
+                @Override public void onPageStarted(WebView v, String u, Bitmap icon) { error = ""; }
+              }); site.setWebChromeClient(new WebChromeClient());
               pres.setContentView(site); pres.show();
               reader.setOnImageAvailableListener(r -> {
                 Image im = r.acquireLatestImage();
@@ -110,12 +117,10 @@ jobs:
                   for (int eye = 0; eye < 2; eye++) {
                     c.save(); c.translate(eye * half, 0); c.clipRect(0, 0, half, high);
                     c.save(); c.clipOutPath(hole);
-                    c.translate(cx * half, cy * high); c.rotate(deg);
-                    if (frame != null && pw > 0) c.drawBitmap(frame, new Rect(0, 0, PW, PH),
-                        new RectF(-pw * half / 2, -ph * high / 2, pw * half / 2, ph * high / 2), paint);
+                    if (frame != null && quad != null) c.drawBitmap(frame, matrix(eye, half, high), paint);
                     c.restore();
                     if (px >= 0) { paint.setColor(down ? Color.GRAY : Color.WHITE); c.drawCircle(px * half, py * high, 12, paint); }
-                    paint.setColor(Color.WHITE); paint.setTextSize(28); c.drawText("v8", half / 2, high - 12, paint);
+                    paint.setColor(Color.WHITE); paint.setTextSize(28); c.drawText("v9  " + site.getProgress() + "%  " + error, half / 4, high - 12, paint);
                     c.restore();
                   }
                 }
@@ -126,7 +131,14 @@ jobs:
               requestPermissions(new String[]{"android.permission.CAMERA", "android.permission.ACCESS_FINE_LOCATION"}, 1);
             }
 
-            WebView web(Context c) {
+            // Maps the site's frame onto the four corners of its 3D window, as seen by one eye.
+          Matrix matrix(int eye, float half, float high) {
+            float[] src = {0, 0, PW, 0, PW, PH, 0, PH}, dst = new float[8];
+            for (int i = 0; i < 8; i += 2) { dst[i] = quad[eye * 8 + i] * half; dst[i + 1] = quad[eye * 8 + i + 1] * high; }
+            Matrix m = new Matrix(); m.setPolyToPoly(src, 0, dst, 0, 4); return m;
+          }
+
+          WebView web(Context c) {
               WebView w = new WebView(c);
               WebSettings s = w.getSettings();
               s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
@@ -145,10 +157,15 @@ jobs:
                 site.loadUrl(u.contains("youtube") ? "https://m.youtube.com/results?search_query=" + q : "https://www.google.com/search?q=" + q);
               });
             }
-            @JavascriptInterface public void place(float x, float y, float w, float h, float d) {
-              runOnUiThread(() -> { cx = x; cy = y; pw = w; ph = h; deg = d; screen.invalidate(); });
-            }
-            @JavascriptInterface public void hands(String data) {
+            @JavascriptInterface public void quad(String data) {
+            runOnUiThread(() -> {
+              String[] n = data.split(",");
+              if (n.length != 16) quad = null;
+              else { quad = new float[16]; for (int i = 0; i < 16; i++) quad[i] = Float.parseFloat(n[i]); }
+              screen.invalidate();
+            });
+          }
+          @JavascriptInterface public void hands(String data) {
               runOnUiThread(() -> {
                 float half = screen.getWidth() / 2f, high = screen.getHeight();
                 Path p = new Path();
@@ -160,13 +177,15 @@ jobs:
             }
             @JavascriptInterface public void pointer(float x, float y, boolean pinch) {
               runOnUiThread(() -> {
-                if (!shown || pw <= 0) return;
-                px = x; if (x >= 0) py = y;
-                float half = screen.getWidth() / 2f, high = screen.getHeight();
-                float[] pt = {(x - cx) * half, (y - cy) * high};
-                Matrix m = new Matrix(); m.setRotate(-deg); m.mapPoints(pt);
-                float sx = (pt[0] / (pw * half) + .5f) * PW, sy = (pt[1] / (ph * high) + .5f) * PH;
-                if (pinch && !down) { down = true; downAt = SystemClock.uptimeMillis(); touch(MotionEvent.ACTION_DOWN, sx, sy); }
+                if (!shown || quad == null) return;
+              px = x; if (x >= 0) py = y;
+              float half = screen.getWidth() / 2f, high = screen.getHeight();
+              float[] pt = {x * half, y * high};
+              Matrix inv = new Matrix();
+              if (!matrix(0, half, high).invert(inv)) return;
+              inv.mapPoints(pt);
+              float sx = pt[0], sy = pt[1];
+              if (pinch && !down) { down = true; downAt = SystemClock.uptimeMillis(); touch(MotionEvent.ACTION_DOWN, sx, sy); }
                 else if (pinch) touch(MotionEvent.ACTION_MOVE, sx, sy);
                 else if (down) {
                   down = false; touch(MotionEvent.ACTION_UP, sx, sy);
