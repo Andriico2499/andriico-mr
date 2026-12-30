@@ -22,7 +22,7 @@ jobs:
           android {
             namespace 'com.andriico.mr'
             compileSdk 34
-            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 9; versionName '0.9' }
+            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 10; versionName '1.0' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -58,6 +58,7 @@ jobs:
 
           public class Main extends Activity {
             static final int PW = 960, PH = 660;
+          TextureView tap; int frames; VirtualDisplay vd;
             WebView app, site; View screen; Bitmap frame; Presentation pres;
             float[] quad; String error = ""; float px = -1, py; boolean shown, down; long downAt; Path hole = new Path();
 
@@ -87,11 +88,7 @@ jobs:
               });
 
               // The site runs on an off-screen display; each of its frames is drawn once per eye.
-              ImageReader reader = ImageReader.newInstance(PW, PH, PixelFormat.RGBA_8888, 3);
-              DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
-              VirtualDisplay vd = dm.createVirtualDisplay("web", PW, PH, 240, reader.getSurface(), DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
-              pres = new Presentation(this, vd.getDisplay());
-              site = web(pres.getContext()); site.setBackgroundColor(Color.BLACK);
+              site = web(this); site.setBackgroundColor(Color.BLACK);
               site.getSettings().setUserAgentString(site.getSettings().getUserAgentString().replace("; wv", ""));
               site.setWebViewClient(new WebViewClient() {
                 @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
@@ -99,17 +96,29 @@ jobs:
                 }
                 @Override public void onPageStarted(WebView v, String u, Bitmap icon) { error = ""; }
               }); site.setWebChromeClient(new WebChromeClient());
-              pres.setContentView(site); pres.show();
-              reader.setOnImageAvailableListener(r -> {
-                Image im = r.acquireLatestImage();
-                if (im == null) return;
-                Image.Plane p = im.getPlanes()[0];
-                int w = p.getRowStride() / p.getPixelStride();
-                if (frame == null || frame.getWidth() != w) frame = Bitmap.createBitmap(w, PH, Bitmap.Config.ARGB_8888);
-                frame.copyPixelsFromBuffer(p.getBuffer()); im.close(); screen.invalidate();
-              }, new Handler(Looper.getMainLooper()));
+              // The off-screen display draws into a TextureView hidden behind the app; we copy its frames from there.
+            tap = new TextureView(this);
+            tap.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+              public void onSurfaceTextureAvailable(SurfaceTexture st, int a, int c) {
+                st.setDefaultBufferSize(PW, PH);
+                DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+                vd = dm.createVirtualDisplay("web", PW, PH, 240, new Surface(st), DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
+                pres = new Presentation(Main.this, vd.getDisplay());
+                pres.getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+                pres.setContentView(site);
+                pres.show();
+                site.onResume(); site.resumeTimers();
+              }
+              public void onSurfaceTextureSizeChanged(SurfaceTexture st, int a, int c) { st.setDefaultBufferSize(PW, PH); }
+              public boolean onSurfaceTextureDestroyed(SurfaceTexture st) { return false; }
+              public void onSurfaceTextureUpdated(SurfaceTexture st) {
+                if (!shown) return;
+                if (frame == null) frame = Bitmap.createBitmap(PW, PH, Bitmap.Config.ARGB_8888);
+                tap.getBitmap(frame); frames++; screen.invalidate();
+              }
+            });
 
-              screen = new View(this) {
+            screen = new View(this) {
                 Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
                 @Override protected void onDraw(Canvas c) {
                   if (!shown) return;
@@ -120,13 +129,13 @@ jobs:
                     if (frame != null && quad != null) c.drawBitmap(frame, matrix(eye, half, high), paint);
                     c.restore();
                     if (px >= 0) { paint.setColor(down ? Color.GRAY : Color.WHITE); c.drawCircle(px * half, py * high, 12, paint); }
-                    paint.setColor(Color.WHITE); paint.setTextSize(28); c.drawText("v9  " + site.getProgress() + "%  " + error, half / 4, high - 12, paint);
+                    paint.setColor(Color.WHITE); paint.setTextSize(28); c.drawText("v10  " + site.getProgress() + "%  f" + frames + "  " + error, half / 4, high - 12, paint);
                     c.restore();
                   }
                 }
               };
               FrameLayout root = new FrameLayout(this);
-              root.addView(app); root.addView(screen);
+              root.addView(tap, new FrameLayout.LayoutParams(PW, PH)); root.addView(app); root.addView(screen);
               setContentView(root);
               requestPermissions(new String[]{"android.permission.CAMERA", "android.permission.ACCESS_FINE_LOCATION"}, 1);
             }
