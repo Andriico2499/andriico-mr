@@ -99,6 +99,20 @@ function arcadeTick(dt,t){
     return true});
   const g=hud.getContext('2d');g.clearRect(0,0,256,64);g.fillStyle='#fff';g.font='700 44px system-ui';g.textAlign='center';g.fillText('Рахунок '+pts,128,48);hudTex.needsUpdate=true;
 }
+let net='', code='', peer, conns=[], others={}, sentAt=0, peerLib;
+function lib(){return peerLib||(peerLib=new Promise((ok,no)=>{const e=document.createElement('script');e.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';e.onload=ok;e.onerror=()=>{peerLib=null;no()};document.head.append(e)}))}
+function wire(c){c.on('open',()=>{conns.push(c);net='Онлайн ✓ '+code});
+  c.on('data',d=>{if(!d||![d.x,d.y,d.z].every(Number.isFinite)||typeof d.id!=='string')return;
+    let o=others[d.id]; if(!o){if(Object.keys(others).length>3)return; o=others[d.id]=monkey(0x2b8cff);jungle.add(o)}
+    o.position.set(d.x,d.y,d.z);o.rotation.y=+d.r||0;
+    if(peer.id.startsWith('andriico-'))conns.forEach(k=>k!==c&&k.send(d))});
+  c.on('close',()=>{conns=conns.filter(k=>k!==c);const o=others[c.peer];if(o){jungle.remove(o);delete others[c.peer]}net='Гравець вийшов'})}
+async function host(){try{await lib();peer?.destroy();conns=[];code=String(1000+Math.random()*9000|0);net='Створюю…';
+  peer=new Peer('andriico-'+code);peer.on('open',()=>net='Код: '+code);peer.on('connection',wire);peer.on('error',()=>net='Помилка, ще раз')}catch{net='Немає інтернету'}}
+async function join(){if(code.length<4)return;try{await lib();peer?.destroy();conns=[];net='Підключаюсь…';
+  peer=new Peer();peer.on('open',()=>wire(peer.connect('andriico-'+code)));peer.on('error',()=>net='Кімнату не знайдено')}catch{net='Немає інтернету'}}
+function sync(t){if(!conns.length||mode!=='apes'||t-sentAt<66)return;sentAt=t;
+  const f=new T.Vector3(0,0,-1).applyQuaternion(cam.quaternion), d={id:peer.id,x:P.x,y:P.y+FY,z:P.z,r:Math.atan2(f.x,f.z)};conns.forEach(c=>c.send(d))}
 function vrButton(){if(arcade)return play('');if(vr)return setGame('');hidden=false;wins.forEach((w,j)=>w.open=j===9);wins[0].off=true;wins[9].place(0,.1)}
 function monkey(c){const g=new T.Group(),ball=(r,x,y,z,col=c)=>add(new T.Mesh(new T.SphereGeometry(r,16,12),mat(col)),x,y,z,g);
   ball(.28,0,.55,0);ball(.19,0,.98,.05);ball(.11,0,.94,.2,0xd8b08c);for(const x of [-.07,.07])ball(.03,x,1.04,.22,0x111111);for(const x of [-.36,.36])ball(.11,x,.3,.1);return g}
@@ -208,7 +222,7 @@ class Win{
     const g=this.c.getContext('2d'),w=this.w,hh=this.h; g.setTransform(2,0,0,2,0,0); g.clearRect(0,0,w,hh);
     const rr=(x,y,a,b,r,c)=>{g.fillStyle=c;g.beginPath();g.roundRect(x,y,a,b,r);g.fill()};
     g.textAlign='center'; g.textBaseline='middle'; this.frame?.(g);
-    if(!this.bare){rr(0,0,w,hh,30,'rgba(58,58,62,.92)'); if(this.name!=='клавіатура'){g.fillStyle='#fff';g.font='600 28px system-ui';g.fillText(this.name[0].toUpperCase()+this.name.slice(1),w/2,36)} this.extra?.(g)}
+    if(!this.bare){rr(0,0,w,hh,30,'rgba(58,58,62,.92)'); if(this.name!=='клавіатура'){g.fillStyle='#fff';g.font='600 28px system-ui';g.fillText({'браузер':'NetDive','калькулятор':'NumCrunch','малюнок':'AirDoodle','секундомір':'SplitSec','нотатки':'BrainDump','погода':'SkyCheck','фото':'SnapShot','ігри':'Andriico Arcade'}[this.name]||this.name,w/2,36)} this.extra?.(g)}
     for(const b of this.btns){
       const on=hov.some(o=>o.l===b.l);
       if(b.icon){const x=b.x+b.w/2,y=b.y+62; g.fillStyle=on?'#cfcfd4':'#f7f7f8'; g.beginPath(); g.arc(x,y,on?62:56,0,7); g.fill(); g.font='56px system-ui'; g.fillText(b.icon,x,y+4);
@@ -242,9 +256,9 @@ function make(){
   new Win('меню',900,640,w=>{
     const flip=i=>{const t=wins[i];t.open=!t.open;if(t.open){wins.forEach((x,j)=>{if(j&&j!==i)x.open=false});hidden=false;w.off=true;t.place(0,.2);t.save()} if(i===1||i===6){const k=wins[3];k.open=t.open;if(k.open){k.place(0,-.7);k.save()}}};
     w.bare=true;
-    const apps=[['Браузер','🌐',()=>flip(1)],['Нотатки','📝',()=>flip(6)],['Погода','⛅',()=>{weather();flip(7)}],
-      ['Калькулятор','🧮',()=>flip(2)],['Малюнок','🎨',()=>flip(4)],['Секундомір','⏱️',()=>flip(5)],['Фото','📷',()=>{shot();flip(8)}],
-      ['Закріпити','📌',()=>wins.forEach(t=>{t.gps=here;t.save()})],[walk?'Ходьба: так':'Ходьба','🚶',()=>walk=!walk]];
+    const apps=[['Браузер','🌐',()=>flip(1)],['BrainDump','📝',()=>flip(6)],['SkyCheck','⛅',()=>{weather();flip(7)}],
+      ['NumCrunch','🧮',()=>flip(2)],['AirDoodle','🎨',()=>flip(4)],['SplitSec','⏱️',()=>flip(5)],['SnapShot','📷',()=>{shot();flip(8)}],
+      ['StickIt','📌',()=>wins.forEach(t=>{t.gps=here;t.save()})],[walk?'Stride: on':'Stride','🚶',()=>walk=!walk]];
     if(window.Android) apps.splice(1,3,['YouTube','▶️',()=>web('https://m.youtube.com/'+(q?'results?search_query='+encodeURIComponent(q):''))],['Google','🌐',()=>web('https://www.google.com/'+(q?'search?q='+encodeURIComponent(q):''))],apps[1]);
     apps.forEach(([n,ic,f],i)=>{const row=i<3?0:i<7?1:2, col=i-[0,3,7][row], cnt=[3,4,2][row];
       w.btn(450-cnt*85+col*170,20+row*175,170,165,n,f,24,ic)});
@@ -292,9 +306,12 @@ function make(){
   new Win('погода',600,330,w=>{w.btn(30,90,540,130,meteo||'Завантаження…',()=>{},48); w.btn(180,235,240,70,'Оновити',weather)},[0,.1]);
   const ph=new Win('фото',800,560,w=>{w.btn(280,480,240,64,'Зняти ще',()=>{shot();w.ver=(w.ver||0)+1})},[0,.15]);
   ph.extra=g=>{if(photo)g.drawImage(photo,40,70,720,405)};
-  new Win('ігри',760,480,w=>{
-    w.btn(30,90,340,220,'Мавпи-квач 🐒',()=>setGame('apes'),36); w.btn(390,90,340,220,'VR-кімната 🏠',()=>setGame('world'),36);
-    w.btn(30,330,340,120,'Біт-сейбер ⚔️',()=>play('beat'),34); w.btn(390,330,340,120,'Теніс AR 🎾',()=>play('tennis'),34);
+  new Win('ігри',760,720,w=>{
+    w.btn(30,90,340,220,'Banana Chase 🐒',()=>setGame('apes'),36); w.btn(390,90,340,220,'Playroom 🏠',()=>setGame('world'),36);
+    w.btn(30,330,340,120,'Neon Slash ⚔️',()=>play('beat'),34); w.btn(390,330,340,120,'Air Rally 🎾',()=>play('tennis'),34);
+    w.btn(30,470,340,70,net||'Online: створити',()=>host(),28); w.btn(390,470,340,70,'Зайти: '+(code||'····'),()=>join(),28);
+    [...'1234567890'].forEach((n,i)=>w.btn(30+i*71,560,63,70,n,()=>code=(code+n).slice(-4),32));
+    w.btn(30,645,700,55,'Стерти код',()=>code='',26);
   },[0,.1]);
   buildWorld(); buildJungle(); wins[9].open=false; climbers(); wins.slice(1).forEach(w=>{w.open=!!saved[w.name]?.o}); wins[3].open=wins[1].open||wins[6].open; if(saved.web){q=saved.web.q;res=saved.web.res}
   addEventListener('pagehide',()=>wins.forEach(w=>w.save()));
@@ -356,7 +373,7 @@ $('go').onclick=async()=>{
   try{
     await DeviceOrientationEvent.requestPermission?.();
     await window.DeviceMotionEvent?.requestPermission?.(); addEventListener('devicemotion',motion);
-    addEventListener('ondeviceorientationabsolute' in window?'deviceorientationabsolute':'deviceorientation',orient);
+    addEventListener('deviceorientation',orient);
     document.documentElement.requestFullscreen?.().then(()=>screen.orientation.lock?.('landscape')).catch(()=>{});
     $('m').textContent='Завантажую ШІ…';
     v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720},frameRate:{ideal:60}}}); await v.play();
@@ -458,7 +475,7 @@ function paint(t,dt){
   e.globalCompositeOperation='source-in'; e.fillStyle='#ffffffd9'; e.fillRect(0,0,W,H);
   h.save(); h.globalCompositeOperation='source-in'; h.drawImage(v,0,0,W,H);
   h.globalCompositeOperation='source-atop'; h.fillStyle='rgba(55,55,62,.45)'; h.fillRect(0,0,W,H);
-  h.globalCompositeOperation='source-over'; if(vr){h.globalCompositeOperation='source-atop'; h.fillStyle='#6e7079'; h.fillRect(0,0,W,H); h.globalCompositeOperation='source-over'} h.drawImage(edge,0,0);
+  h.globalCompositeOperation='source-over'; if(vr||arcade==='beat'){h.globalCompositeOperation='source-atop'; h.fillStyle='#6e7079'; h.fillRect(0,0,W,H); h.globalCompositeOperation='source-over'} h.drawImage(edge,0,0);
   h.globalCompositeOperation='destination-over'; h.shadowColor='rgba(0,0,0,.45)'; h.shadowBlur=W/40; h.shadowOffsetX=W/90; h.shadowOffsetY=W/70; h.drawImage(hc,0,0); h.restore(); ht.needsUpdate=true;
 }
 
@@ -483,7 +500,7 @@ function loop(t){
   const W=innerWidth,H=innerHeight; if(size!==W+'x'+H){size=W+'x'+H;R.setSize(W,H)} cam.aspect=W/2/H; cam.updateProjectionMatrix();
   const vh=2*D*Math.tan(cam.fov*Math.PI/360), va=v.videoWidth/v.videoHeight, k=Math.max(vh,vh*cam.aspect/va);
   bg.scale.set(k*va,k,1); hp.scale.copy(bg.scale);
-  cam.quaternion.slerp(goal,1-Math.exp(-(t-(loop.at||t))/35)); loop.at=t; const dt=Math.min(.05,(t-(paint.at||t))/1000); paint.at=t; checkDark(t); track(t); if(t-painted>30){paint(t,Math.min(.1,(t-painted)/1000));painted=t} palmButton(t); live(dt,t); arcadeTick(dt,t); const dim=cinema||arcade==='beat'; if(!vr){bg.visible=!dim; scene.background=dim?new T.Color(0):null} scene.updateMatrixWorld();
+  cam.quaternion.slerp(goal,1-Math.exp(-(t-(loop.at||t))/35)); loop.at=t; const dt=Math.min(.05,(t-(paint.at||t))/1000); paint.at=t; checkDark(t); track(t); if(t-painted>30){paint(t,Math.min(.1,(t-painted)/1000));painted=t} palmButton(t); live(dt,t); arcadeTick(dt,t); sync(t); const dim=cinema||arcade==='beat'; if(!vr){bg.visible=!dim; scene.background=dim?new T.Color(0):null} scene.updateMatrixWorld();
   const seen=wins.filter((w,i)=>{w.m.visible=!vr&&!arcade&&!hidden&&(i?w.open:!w.off)&&!far(w);return w.m.visible});
   const hov=new Map(seen.map(w=>[w,[]])), grabs=[];
   lasers.forEach(z=>z.l.visible=z.dot.visible=false); let pointer=null;
@@ -492,7 +509,8 @@ function loop(t){
     if(!s.d)return;
     const onBar=Math.abs((s.tip.x-.5)*bg.scale.x)<.5&&Math.abs((.5-s.tip.y)*bg.scale.y+.9)<.1;
     if(!onBar){s.bar=0;s.barDone=false} else if(!s.bar)s.bar=t; else if(!s.barDone&&t-s.bar>600){s.barDone=true;toggle()}
-    if(!vr&&s.fist&&!s.palm){
+    if(!s.fist)s.fistAt=0; else s.fistAt||(s.fistAt=t);
+    if(!vr&&s.fist&&!s.palm&&t-s.fistAt>350){
       aim(s.d[9]);
       if(!s.fw){const q0=ray.intersectObjects(seen.map(w=>w.m))[0]; if(q0){s.fw={w:q0.object.userData.win,d:q0.distance,off:q0.object.position.clone().sub(ray.ray.direction.clone().multiplyScalar(q0.distance))};click()}}
       else{const f=s.fw, m=f.w.m; m.position.lerp(ray.ray.direction.clone().multiplyScalar(f.d).add(f.off),.35); m.lookAt(0,0,0); if(f.w.flat)m.rotateX(-.9); f.w.gps=here}
