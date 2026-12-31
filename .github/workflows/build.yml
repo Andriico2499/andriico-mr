@@ -17,12 +17,14 @@ jobs:
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
           include ':app'
           EOF
+          echo 'android.useAndroidX=true' > gradle.properties
           cat > app/build.gradle <<'EOF'
           plugins { id 'com.android.application' version '8.5.2' }
+          dependencies { implementation 'com.google.ar:core:1.44.0' }
           android {
             namespace 'com.andriico.mr'
             compileSdk 34
-            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 11; versionName '1.1' }
+            defaultConfig { applicationId 'com.andriico.mr'; minSdk 28; targetSdk 34; versionCode 13; versionName '1.3' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -33,6 +35,7 @@ jobs:
             <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
             <uses-permission android:name="android.permission.VIBRATE"/>
             <application android:label="Andriico MR" android:icon="@drawable/icon" android:hardwareAccelerated="true">
+              <meta-data android:name="com.google.ar.core" android:value="optional"/>
               <activity android:name=".Main" android:exported="true" android:screenOrientation="landscape"
                   android:configChanges="orientation|screenSize|keyboardHidden"
                   android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
@@ -72,6 +75,7 @@ jobs:
               app.setWebViewClient(new WebViewClient() {
                 @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                   if (!"app.local".equals(r.getUrl().getHost())) return null;
+                  if ("/ar".equals(r.getUrl().getPath())) return arFrame();
                   try {
                     java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
                         "https://raw.githubusercontent.com/Andriico2499/andriico-mr/main/index.html?t=" + System.currentTimeMillis()).openConnection();
@@ -129,7 +133,7 @@ jobs:
                     if (frame != null && quad != null) c.drawBitmap(frame, matrix(eye, half, high), paint);
                     c.restore();
                     if (px >= 0) { paint.setColor(down ? Color.GRAY : Color.WHITE); c.drawCircle(px * half, py * high, 12, paint); }
-                    paint.setColor(Color.WHITE); paint.setTextSize(28); c.drawText("v11  " + site.getProgress() + "%  f" + frames + "  " + error, half / 4, high - 12, paint);
+                    paint.setColor(Color.WHITE); paint.setTextSize(28); c.drawText("v13  " + site.getProgress() + "%  f" + frames + "  " + error, half / 4, high - 12, paint);
                     c.restore();
                   }
                 }
@@ -163,6 +167,101 @@ jobs:
             app.evaluateJavascript("window.padStick&&padStick(" + x + "," + z + ")", null);
             return true;
           }
+
+          // Saves a screen recording to Downloads
+          @JavascriptInterface public void save(String data) {
+            if (Build.VERSION.SDK_INT < 29) return;
+            try {
+              android.content.ContentValues v = new android.content.ContentValues();
+              v.put("_display_name", "andriico_" + System.currentTimeMillis() + ".webm");
+              v.put("mime_type", "video/webm");
+              android.net.Uri u = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+              java.io.OutputStream o = getContentResolver().openOutputStream(u);
+              o.write(android.util.Base64.decode(data, android.util.Base64.DEFAULT)); o.close();
+              runOnUiThread(() -> Toast.makeText(this, "Video saved to Downloads", Toast.LENGTH_LONG).show());
+            } catch (Exception e) {}
+          }
+
+          // ARCore: tracks where the phone is and hands camera frames to the page
+          com.google.ar.core.Session session; volatile boolean arRun; volatile byte[] jpeg; volatile String pose = ""; int served, made;
+
+          @JavascriptInterface public String ar() {
+            try {
+              if (session == null) {
+                if (com.google.ar.core.ArCoreApk.getInstance().requestInstall(this, true)
+                    == com.google.ar.core.ArCoreApk.InstallStatus.INSTALL_REQUESTED) return "Install ARCore, then restart";
+                session = new com.google.ar.core.Session(this);
+                com.google.ar.core.Config cf = new com.google.ar.core.Config(session);
+                cf.setUpdateMode(com.google.ar.core.Config.UpdateMode.LATEST_CAMERA_IMAGE);
+                cf.setFocusMode(com.google.ar.core.Config.FocusMode.AUTO);
+                session.configure(cf);
+              }
+              startAr(); return "";
+            } catch (Exception e) { return "ARCore error: " + e.getClass().getSimpleName(); }
+          }
+          void startAr() {
+            if (arRun || session == null) return;
+            arRun = true;
+            new Thread(() -> {
+              try {
+                android.opengl.EGLDisplay d = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+                int[] ver = new int[2]; android.opengl.EGL14.eglInitialize(d, ver, 0, ver, 1);
+                android.opengl.EGLConfig[] cfg = new android.opengl.EGLConfig[1]; int[] num = new int[1];
+                android.opengl.EGL14.eglChooseConfig(d, new int[]{android.opengl.EGL14.EGL_RENDERABLE_TYPE, 4,
+                    android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT, android.opengl.EGL14.EGL_NONE}, 0, cfg, 0, 1, num, 0);
+                android.opengl.EGLContext ctx = android.opengl.EGL14.eglCreateContext(d, cfg[0], android.opengl.EGL14.EGL_NO_CONTEXT,
+                    new int[]{android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE}, 0);
+                android.opengl.EGLSurface su = android.opengl.EGL14.eglCreatePbufferSurface(d, cfg[0],
+                    new int[]{android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE}, 0);
+                android.opengl.EGL14.eglMakeCurrent(d, su, su, ctx);
+                int[] tex = new int[1]; android.opengl.GLES20.glGenTextures(1, tex, 0);
+                session.setCameraTextureName(tex[0]);
+                session.setDisplayGeometry(Surface.ROTATION_90, 1280, 720);
+                session.resume();
+                long last = 0;
+                while (arRun) {
+                  com.google.ar.core.Frame f = session.update();
+                  if (f.getTimestamp() == last) { Thread.sleep(4); continue; }
+                  last = f.getTimestamp();
+                  com.google.ar.core.Camera cam = f.getCamera();
+                  String p = "";
+                  if (cam.getTrackingState() == com.google.ar.core.TrackingState.TRACKING) {
+                    com.google.ar.core.Pose q = cam.getDisplayOrientedPose();
+                    p = q.tx() + "," + q.ty() + "," + q.tz() + "," + q.qx() + "," + q.qy() + "," + q.qz() + "," + q.qw();
+                  }
+                  try (Image img = f.acquireCameraImage()) {
+                    jpeg = toJpeg(img); pose = p; made++;
+                  } catch (com.google.ar.core.exceptions.NotYetAvailableException e) {}
+                }
+                session.pause();
+                android.opengl.EGL14.eglTerminate(d);
+              } catch (Exception e) { arRun = false; }
+            }).start();
+          }
+          byte[] toJpeg(Image img) {
+            int w = img.getWidth(), h = img.getHeight(), at = 0;
+            byte[] out = new byte[w * h * 3 / 2];
+            Image.Plane[] p = img.getPlanes();
+            java.nio.ByteBuffer yb = p[0].getBuffer(), ub = p[1].getBuffer(), vb = p[2].getBuffer();
+            for (int r = 0; r < h; r++) { yb.position(r * p[0].getRowStride()); yb.get(out, at, w); at += w; }
+            for (int r = 0; r < h / 2; r++) for (int c = 0; c < w / 2; c++) {
+              out[at++] = vb.get(r * p[2].getRowStride() + c * p[2].getPixelStride());
+              out[at++] = ub.get(r * p[1].getRowStride() + c * p[1].getPixelStride());
+            }
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            new YuvImage(out, ImageFormat.NV21, w, h, null).compressToJpeg(new Rect(0, 0, w, h), 70, o);
+            return o.toByteArray();
+          }
+          WebResourceResponse arFrame() {
+            if (made == served || jpeg == null) { try { Thread.sleep(8); } catch (Exception e) {} }
+            if (made == served || jpeg == null)
+              return new WebResourceResponse("text/plain", "utf-8", 200, "OK", new java.util.HashMap<>(), new java.io.ByteArrayInputStream(new byte[0]));
+            served = made;
+            java.util.Map<String, String> head = new java.util.HashMap<>(); head.put("X-Pose", pose); head.put("Cache-Control", "no-store");
+            return new WebResourceResponse("image/jpeg", null, 200, "OK", head, new java.io.ByteArrayInputStream(jpeg));
+          }
+          @Override protected void onPause() { arRun = false; super.onPause(); }
+          @Override protected void onResume() { super.onResume(); if (session != null) app.postDelayed(this::startAr, 500); }
 
           WebView web(Context c) {
               WebView w = new WebView(c);
